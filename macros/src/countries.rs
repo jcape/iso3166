@@ -331,7 +331,6 @@ impl Countries {
     }
 
     /// Retrieve the parent identifiers, as a slice.
-    #[expect(dead_code, reason = "Not yet used in the macro expansion")]
     pub(crate) fn parent(&self) -> &[Option<Ident>] {
         &self.parent
     }

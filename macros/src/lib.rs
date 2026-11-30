@@ -18,12 +18,45 @@ use serde::de::DeserializeOwned;
 use std::collections::BTreeMap;
 use syn::{Error, Ident, Meta, Result, Token, parse::Parser, punctuated::Punctuated};
 
+/// Build the body of a `parent()` method, for either the country code or subdivision enums.
+///
+/// The `child` and `parent` slices are parallel: `parent[i]` is the parent variant of
+/// `child[i]`, if it has one. The result is a match statement containing only those variants
+/// which have a parent, with a default `None` arm.
+///
+/// # Panics
+///
+/// When the `child` and `parent` slices have different lengths.
+fn parent_body(child: &[Ident], parent: &[Option<Ident>]) -> TokenStream {
+    assert_eq!(
+        child.len(),
+        parent.len(),
+        "Every child variant must have exactly one (optional) parent entry"
+    );
+
+    let (child, parent) = child
+        .iter()
+        .zip(parent.iter())
+        .filter_map(|(child, parent)| parent.clone().map(|parent| (child.clone(), parent)))
+        .unzip::<_, _, Vec<_>, Vec<_>>();
+
+    quote::quote! {
+        match self {
+            #(
+                Self::#child => Some(Self::#parent),
+            )*
+            _ => None,
+        }
+    }
+}
+
 /// The primary method to output the `Numeric` enum.
 #[expect(clippy::single_call_fn, reason = "Clean code, separation of concerns")]
 fn numeric(countries: &Countries) -> TokenStream {
     let ident = countries.ident();
     let doc = countries.doc();
     let numeric = countries.numeric();
+    let parent_body = parent_body(countries.ident(), countries.parent());
 
     let user = Countries::user_numeric();
     let user_doc = user.doc();
@@ -112,6 +145,27 @@ fn numeric(countries: &Countries) -> TokenStream {
             pub const fn is_user_assigned(&self) -> bool {
                 *self as u16 >= 900 && *self as u16 <= 999
             }
+
+            /// Get the sovereign (parent) country of this country, if one exists.
+            ///
+            /// Dependent territories will return the country they are dependent on, while
+            /// independent countries and user-assigned codes will return `None`.
+            ///
+            /// # Examples
+            ///
+            /// ```rust
+            /// use iso3166_static::Numeric;
+            ///
+            /// assert_eq!(
+            ///     Numeric::PuertoRico.parent(),
+            ///     Some(Numeric::UnitedStatesOfAmerica)
+            /// );
+            /// assert_eq!(Numeric::UnitedStatesOfAmerica.parent(), None);
+            /// ```
+            #[inline]
+            pub const fn parent(&self) -> Option<Self> {
+                #parent_body
+            }
         }
 
         impl PartialEq<Alpha2> for Numeric {
@@ -145,6 +199,7 @@ fn alpha2(countries: &Countries) -> TokenStream {
     let doc = countries.doc();
     let alpha2_str = countries.alpha2_str();
     let alpha2_bytes = countries.alpha2_bytes();
+    let parent_body = parent_body(countries.ident(), countries.parent());
 
     let user = Countries::user_alpha2();
     let user_doc = user.doc();
@@ -263,6 +318,27 @@ fn alpha2(countries: &Countries) -> TokenStream {
                     _ => false,
                 }
             }
+
+            /// Get the sovereign (parent) country of this country, if one exists.
+            ///
+            /// Dependent territories will return the country they are dependent on, while
+            /// independent countries and user-assigned codes will return `None`.
+            ///
+            /// # Examples
+            ///
+            /// ```rust
+            /// use iso3166_static::Alpha2;
+            ///
+            /// assert_eq!(
+            ///     Alpha2::PuertoRico.parent(),
+            ///     Some(Alpha2::UnitedStatesOfAmerica)
+            /// );
+            /// assert_eq!(Alpha2::UnitedStatesOfAmerica.parent(), None);
+            /// ```
+            #[inline]
+            pub const fn parent(&self) -> Option<Self> {
+                #parent_body
+            }
         }
 
         impl PartialEq<Numeric> for Alpha2 {
@@ -298,6 +374,7 @@ fn alpha3(countries: &Countries) -> TokenStream {
     let ident = countries.ident();
     let alpha3_str = countries.alpha3_str();
     let alpha3_bytes = countries.alpha3_bytes();
+    let parent_body = parent_body(countries.ident(), countries.parent());
 
     let user = Countries::user_alpha3();
     let user_doc = user.doc();
@@ -415,6 +492,27 @@ fn alpha3(countries: &Countries) -> TokenStream {
                     _ => false,
                 }
             }
+
+            /// Get the sovereign (parent) country of this country, if one exists.
+            ///
+            /// Dependent territories will return the country they are dependent on, while
+            /// independent countries and user-assigned codes will return `None`.
+            ///
+            /// # Examples
+            ///
+            /// ```rust
+            /// use iso3166_static::Alpha3;
+            ///
+            /// assert_eq!(
+            ///     Alpha3::PuertoRico.parent(),
+            ///     Some(Alpha3::UnitedStatesOfAmerica)
+            /// );
+            /// assert_eq!(Alpha3::UnitedStatesOfAmerica.parent(), None);
+            /// ```
+            #[inline]
+            pub const fn parent(&self) -> Option<Self> {
+                #parent_body
+            }
         }
 
         impl PartialEq<Numeric> for Alpha3 {
@@ -451,32 +549,8 @@ fn subdivision_enum(ident: &Ident, country_doc: &str, subdivisions: &Subdivision
     let variant = subdivisions.ident();
     let code_str = subdivisions.code_str();
     let code_bytes = subdivisions.code_bytes();
-    let parent_idents = subdivisions.parent_ident();
     let category = subdivisions.category();
-
-    let (child, parent) = variant
-        .iter()
-        .zip(parent_idents.iter())
-        .filter_map(|(v, p)| p.clone().map(|parent| (v.clone(), parent)))
-        .unzip::<_, _, Vec<_>, Vec<_>>();
-    assert_eq!(
-        child.len(),
-        parent.len(),
-        "Not every child subdivision has a parent, or visa-versa"
-    );
-
-    let parent_body = if child.is_empty() {
-        quote::quote! {
-            match self {
-                #(
-                    Self::#child => Some(Self::#parent),
-                )*
-                _ => None,
-            }
-        }
-    } else {
-        quote::quote! { None }
-    };
+    let parent_body = parent_body(variant, subdivisions.parent_ident());
 
     quote::quote! {
         #[doc = #enum_doc]

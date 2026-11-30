@@ -160,7 +160,10 @@ impl FromStr for Alpha3 {
 mod test {
     extern crate std;
 
-    use super::{subdivisions::UnitedStatesOfAmerica, *};
+    use super::{
+        subdivisions::{Subdivision as _, UnitedStatesOfAmerica},
+        *,
+    };
     use std::string::ToString;
 
     const USA_EXPECTED2: &str = "US";
@@ -263,6 +266,32 @@ mod test {
     #[test]
     fn subdivision_as_str() {
         assert_eq!(UnitedStatesOfAmerica::NewYork.as_str(), "US-NY");
+    }
+
+    #[yare::parameterized(
+        nested = {subdivisions::UnitedKingdom::Edinburgh, Some(subdivisions::UnitedKingdom::Scotland)},
+        nested2 = {subdivisions::UnitedKingdom::London, Some(subdivisions::UnitedKingdom::England)},
+        top_level = {subdivisions::UnitedKingdom::Scotland, None},
+    )]
+    fn subdivision_parent(
+        input: subdivisions::UnitedKingdom,
+        expected: Option<subdivisions::UnitedKingdom>,
+    ) {
+        assert_eq!(expected, input.parent());
+    }
+
+    #[test]
+    fn subdivision_parent_flat() {
+        assert_eq!(UnitedStatesOfAmerica::NewYork.parent(), None);
+    }
+
+    #[yare::parameterized(
+        dependent = {Alpha2::PuertoRico, Some(Alpha2::UnitedStatesOfAmerica)},
+        independent = {Alpha2::UnitedStatesOfAmerica, None},
+        user = {Alpha2::UserZZ, None},
+    )]
+    fn alpha2_parent(input: Alpha2, expected: Option<Alpha2>) {
+        assert_eq!(expected, input.parent());
     }
 
     #[test]
