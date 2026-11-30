@@ -15,7 +15,6 @@ iso3166_macros::generate!(
     ipregistry_countries_csv = "ipregistry-countries.csv",
     ipregistry_countries_sovereignty_csv = "ipregistry-countries-sovereignty.csv",
     ipregistry_subdivisions_csv = "ipregistry-subdivisions.csv",
-    ip2location_csv = "IP2LOCATION-ISO3166-2.CSV"
 );
 
 impl Display for Error {
@@ -269,6 +268,6 @@ mod test {
     #[test]
     fn location_variants() {
         let ny = Location::UnitedStatesOfAmerica(UnitedStatesOfAmerica::NewYork);
-        assert_ne!(ny, Location::Singapore);
+        assert_ne!(ny, Location::Antarctica);
     }
 }

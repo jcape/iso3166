@@ -37,8 +37,6 @@ pub(crate) struct Config {
     ipregistry_sovereignty: Source,
     /// The ipregistry `subdivisions.csv` file.
     ipregistry_subdivisions: Source,
-    /// The ip2location CSV file.
-    ip2location: Source,
     /// Whether UN M49 data should be included.
     _include_m49: bool,
 }
@@ -91,7 +89,6 @@ impl Config {
         let mut ipregistry_countries = Option::<Source>::None;
         let mut ipregistry_sovereignty = Option::<Source>::None;
         let mut ipregistry_subdivisions = Option::<Source>::None;
-        let mut ip2location = Option::<Source>::None;
 
         for arg in args {
             match arg {
@@ -103,6 +100,7 @@ impl Config {
                         })?
                         .to_string()
                         .to_lowercase();
+
                     match name.as_str() {
                         "include_m49" => {
                             if include_m49.is_some() {
@@ -161,13 +159,6 @@ impl Config {
                             tokens,
                             lit,
                         )?,
-                        "ip2location_csv" => set_source(
-                            &mut ip2location,
-                            "ip2location_csv",
-                            &manifest_dir,
-                            tokens,
-                            lit,
-                        )?,
                         "include_m49" => {
                             if include_m49.is_some() {
                                 return Err(Error::new_spanned(
@@ -211,7 +202,6 @@ impl Config {
                 "ipregistry_subdivisions_csv",
                 args,
             )?,
-            ip2location: require(ip2location, "ip2location_csv", args)?,
             _include_m49: include_m49.unwrap_or_default(),
         })
     }
@@ -227,16 +217,7 @@ impl Config {
     }
 
     /// Retrieve the ipregistry `subdivisions.csv` source.
-    #[expect(
-        dead_code,
-        reason = "Subdivisions are not yet generated from ipregistry"
-    )]
     pub(crate) fn ipregistry_subdivisions(&self) -> &Source {
         &self.ipregistry_subdivisions
-    }
-
-    /// Retrieve the ip2location CSV source.
-    pub(crate) fn ip2location(&self) -> &Source {
-        &self.ip2location
     }
 }

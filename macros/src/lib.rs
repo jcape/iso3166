@@ -7,14 +7,11 @@ mod subdivisions;
 use crate::{
     config::{Config, Source},
     countries::Countries,
-    subdivisions::Subdivisions,
+    subdivisions::{Categories, Subdivisions},
 };
 use core::result::Result as StdResult;
 use csv::Reader;
-use iso3166_parsers::{
-    ip2location::Record as Ip2LocationRecord,
-    ipregistry::{Country as IpregistryCountry, CountrySovereignty},
-};
+use iso3166_parsers::ipregistry::{Country as IpregistryCountry, CountrySovereignty, Subdivision};
 use proc_macro::TokenStream as TokenStream1;
 use proc_macro2::{Span, TokenStream};
 use serde::de::DeserializeOwned;
@@ -454,6 +451,32 @@ fn subdivision_enum(ident: &Ident, country_doc: &str, subdivisions: &Subdivision
     let variant = subdivisions.ident();
     let code_str = subdivisions.code_str();
     let code_bytes = subdivisions.code_bytes();
+    let parent_idents = subdivisions.parent_ident();
+    let category = subdivisions.category();
+
+    let (child, parent) = variant
+        .iter()
+        .zip(parent_idents.iter())
+        .filter_map(|(v, p)| p.clone().map(|parent| (v.clone(), parent)))
+        .unzip::<_, _, Vec<_>, Vec<_>>();
+    assert_eq!(
+        child.len(),
+        parent.len(),
+        "Not every child subdivision has a parent, or visa-versa"
+    );
+
+    let parent_body = if child.is_empty() {
+        quote::quote! {
+            match self {
+                #(
+                    Self::#child => Some(Self::#parent),
+                )*
+                _ => None,
+            }
+        }
+    } else {
+        quote::quote! { None }
+    };
 
     quote::quote! {
         #[doc = #enum_doc]
@@ -467,6 +490,21 @@ fn subdivision_enum(ident: &Ident, country_doc: &str, subdivisions: &Subdivision
         }
 
         impl #ident {
+            /// Retrieve the ISO 3166-1 numeric country code which these subdivisions are for.
+            pub const fn numeric() -> Numeric {
+                Numeric::#ident
+            }
+
+            /// Retrieve the ISO 3166-1 alpha-2 country code which these subdivisions are for.
+            pub const fn alpha2() -> Alpha2 {
+                Alpha2::#ident
+            }
+
+            /// Retrieve the ISO 3166-1 alpha-2 country which these subdivisions are for.
+            pub const fn alpha3() -> Alpha3 {
+                Alpha3::#ident
+            }
+
             /// Parse the given ISO 3166-2 code string slice into the enum value.
             ///
             /// # Errors
@@ -492,6 +530,33 @@ fn subdivision_enum(ident: &Ident, country_doc: &str, subdivisions: &Subdivision
                     )*
                 }
             }
+
+            /// Get the parent subdivision, if one exists.
+            ///
+            /// Some countries have nested subdivisions in the ISO 3166-2 dataset. There may be a
+            /// `REGION` subdivision that is further sub-divided into several `PROVINCE`s.
+            ///
+            /// The `PROVINCE`s, in that case, will have their parent `REGION`.
+            #[inline]
+            pub const fn parent(&self) -> Option<Self> {
+                #parent_body
+            }
+
+            /// Retrieve the category of a particular subdivision.
+            pub const fn category(&self) -> Category {
+                match self {
+                    #(
+                        Self::#variant => Category::#category,
+                    )*
+                    _ => panic!("Variant not accounted for, invalid code generation"),
+                }
+            }
+        }
+
+        impl Subdivision for #ident {
+            const NUMERIC: Numeric = Numeric::#ident;
+            const ALPHA2: Alpha2 = Alpha2::#ident;
+            const ALPHA3: Alpha3 = Alpha3::#ident;
         }
     }
 }
@@ -512,6 +577,42 @@ fn location(variants: &[TokenStream]) -> TokenStream {
     }
 }
 
+/// Generate a category enum.
+#[expect(clippy::single_call_fn, reason = "Clean code.")]
+fn categories(categories: &Categories) -> TokenStream {
+    let doc = categories.doc();
+    let ident = categories.ident();
+    let raw = categories.raw();
+
+    quote::quote! {
+        #[derive(Clone, Copy, Eq, Debug, Hash, Ord, PartialEq, PartialOrd)]
+        #[cfg_attr(feature = "serde", derive(::serde::Serialize, ::serde::Deserialize))]
+        #[non_exhaustive]
+        /// The category of an ISO 3166-2 subdivision.
+        pub enum Category {
+            #(
+                #[doc = #doc]
+                #[cfg_attr(feature = "serde", serde(rename = #raw))]
+                #ident,
+            )*
+        }
+
+        impl ::core::fmt::Display for Category {
+            #[inline]
+            fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+                let s = match self {
+                    #(
+                        Self::#ident => #raw,
+                    )*
+                    _ => "UNKNOWN",
+                };
+
+                f.write_str(s)
+            }
+        }
+    }
+}
+
 /// Generate the per-country subdivision enums, inside a `subdivisions` module, and the
 /// `Location` enum.
 ///
@@ -521,11 +622,14 @@ fn location(variants: &[TokenStream]) -> TokenStream {
 #[expect(clippy::single_call_fn, reason = "Clean code.")]
 fn subdivisions(
     countries: &Countries,
+    cats: &Categories,
     subdivisions: &BTreeMap<String, Subdivisions>,
 ) -> Result<TokenStream> {
     let mut enums = TokenStream::new();
     let mut location_variants = Vec::with_capacity(countries.ident().len());
     let mut seen = 0usize;
+
+    let categories = categories(cats);
 
     for ((ident, doc), alpha2) in countries
         .ident()
@@ -536,6 +640,7 @@ fn subdivisions(
         if let Some(subdivisions) = subdivisions.get(&alpha2.value()) {
             seen = seen.saturating_add(1);
             enums.extend(subdivision_enum(ident, doc, subdivisions));
+
             location_variants.push(quote::quote! {
                 #[doc = #doc]
                 #ident(subdivisions::#ident),
@@ -560,17 +665,31 @@ fn subdivisions(
             .filter(|code| !known.iter().any(|known| known == code))
             .collect::<Vec<_>>();
         let message = format!("Subdivisions found for unknown country codes: {unknown:?}");
+
         return Err(Error::new(Span::call_site(), message));
     }
 
     let mut retval = quote::quote! {
         /// ISO 3166-2 subdivision enums, one per country with subdivisions.
         pub mod subdivisions {
-            use super::Error;
+            use super::{Alpha2, Alpha3, Error, Numeric};
+
+            /// A trait common to all subdivision enums.
+            pub trait Subdivision {
+                /// The ISO 3166-1 numeric country code which these subdivisions belong to.
+                const NUMERIC: Numeric;
+                /// The ISO 3166-1 alpha-2 country code which these subdivisions belong to.
+                const ALPHA2: Alpha2;
+                /// The ISO 3166-1 alpha-3 country code which these subdivisions belong to.
+                const ALPHA3: Alpha3;
+            }
+
+            #categories
 
             #enums
         }
     };
+
     retval.extend(location(&location_variants));
 
     Ok(retval)
@@ -610,9 +729,9 @@ fn try_generate(tokens: TokenStream) -> Result<TokenStream> {
         config.ipregistry_countries().span(),
     )?;
 
-    let ip2location = read_csv::<Ip2LocationRecord>(config.ip2location())?;
-    let subdivision_map =
-        Subdivisions::from_ip2location(config.ip2location().span(), &ip2location)?;
+    let subdivision_data = read_csv::<Subdivision>(config.ipregistry_subdivisions())?;
+    let (categories, subdivision_map) =
+        subdivisions::prepare_ipregistry(Span::mixed_site(), &subdivision_data)?;
 
     let mut retval = quote::quote! {
         /// An enumeration of errors related to ISO 3166 codes.
@@ -630,13 +749,15 @@ fn try_generate(tokens: TokenStream) -> Result<TokenStream> {
     };
 
     let numeric = numeric(&countries);
-    let alpha2 = alpha2(&countries);
-    let alpha3 = alpha3(&countries);
-    let subdivisions = subdivisions(&countries, &subdivision_map)?;
-
     retval.extend(numeric);
+
+    let alpha2 = alpha2(&countries);
     retval.extend(alpha2);
+
+    let alpha3 = alpha3(&countries);
     retval.extend(alpha3);
+
+    let subdivisions = subdivisions(&countries, &categories, &subdivision_map)?;
     retval.extend(subdivisions);
 
     Ok(retval)
