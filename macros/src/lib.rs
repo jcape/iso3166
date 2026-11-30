@@ -530,16 +530,6 @@ fn subdivision_enum(ident: &Ident, country_doc: &str, subdivisions: &Subdivision
                     )*
                 }
             }
-
-            /// Retrieve the category of a particular subdivision.
-            pub const fn category(&self) -> Category {
-                match self {
-                    #(
-                        Self::#variant => Category::#category,
-                    )*
-                    _ => panic!("Variant not accounted for, invalid code generation"),
-                }
-            }
         }
 
         impl Subdivision for #ident {
@@ -550,6 +540,16 @@ fn subdivision_enum(ident: &Ident, country_doc: &str, subdivisions: &Subdivision
             #[inline]
             fn parent(&self) -> Option<Self> {
                 #parent_body
+            }
+
+            #[inline]
+            fn category(&self) -> Category {
+                match self {
+                    #(
+                        Self::#variant => Category::#category,
+                    )*
+                    _ => panic!("Variant not accounted for, invalid code generation"),
+                }
             }
         }
 
@@ -691,6 +691,9 @@ fn subdivisions(
                 ///
                 /// The `PROVINCE`s, in that case, will have their parent `REGION`.
                 fn parent(&self) -> Option<Self> where Self: Sized;
+
+                /// Get the category of a particular subdivision variant.
+                fn category(&self) -> Category;
             }
 
             #categories
