@@ -531,17 +531,6 @@ fn subdivision_enum(ident: &Ident, country_doc: &str, subdivisions: &Subdivision
                 }
             }
 
-            /// Get the parent subdivision, if one exists.
-            ///
-            /// Some countries have nested subdivisions in the ISO 3166-2 dataset. There may be a
-            /// `REGION` subdivision that is further sub-divided into several `PROVINCE`s.
-            ///
-            /// The `PROVINCE`s, in that case, will have their parent `REGION`.
-            #[inline]
-            pub const fn parent(&self) -> Option<Self> {
-                #parent_body
-            }
-
             /// Retrieve the category of a particular subdivision.
             pub const fn category(&self) -> Category {
                 match self {
@@ -557,6 +546,18 @@ fn subdivision_enum(ident: &Ident, country_doc: &str, subdivisions: &Subdivision
             const NUMERIC: Numeric = Numeric::#ident;
             const ALPHA2: Alpha2 = Alpha2::#ident;
             const ALPHA3: Alpha3 = Alpha3::#ident;
+
+            #[inline]
+            fn parent(&self) -> Option<Self> {
+                #parent_body
+            }
+        }
+
+        impl From<#ident> for Location {
+            #[inline]
+            fn from(value: #ident) -> Location {
+                Location::#ident(value)
+            }
         }
     }
 }
@@ -672,7 +673,7 @@ fn subdivisions(
     let mut retval = quote::quote! {
         /// ISO 3166-2 subdivision enums, one per country with subdivisions.
         pub mod subdivisions {
-            use super::{Alpha2, Alpha3, Error, Numeric};
+            use super::{Alpha2, Alpha3, Error, Location, Numeric};
 
             /// A trait common to all subdivision enums.
             pub trait Subdivision {
@@ -682,6 +683,14 @@ fn subdivisions(
                 const ALPHA2: Alpha2;
                 /// The ISO 3166-1 alpha-3 country code which these subdivisions belong to.
                 const ALPHA3: Alpha3;
+
+                /// Get the parent subdivision, if one exists.
+                ///
+                /// Some countries have nested subdivisions in the ISO 3166-2 dataset. There may be a
+                /// `REGION` subdivision that is further sub-divided into several `PROVINCE`s.
+                ///
+                /// The `PROVINCE`s, in that case, will have their parent `REGION`.
+                fn parent(&self) -> Option<Self> where Self: Sized;
             }
 
             #categories
